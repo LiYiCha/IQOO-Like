@@ -1,226 +1,355 @@
 package com.yc.iqoolike.ui.screens
 
-import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.VerticalAlignBottom
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yc.iqoolike.data.LogEntry
+import com.yc.iqoolike.ui.components.EmptyStateView
+import com.yc.iqoolike.ui.components.ScrollbarLazyColumn
+import com.yc.iqoolike.ui.components.copyTextToClipboard
+import com.yc.iqoolike.ui.theme.AppRadii
+import com.yc.iqoolike.ui.theme.AppSpacing
+import com.yc.iqoolike.ui.theme.LogTextStyle
+import com.yc.iqoolike.ui.theme.MonospaceFont
+import com.yc.iqoolike.ui.theme.TabularNumberStyle
+import com.yc.iqoolike.ui.theme.semanticColors
 import com.yc.iqoolike.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LogsScreen(viewModel: MainViewModel) {
+fun LogsScreen(
+    viewModel: MainViewModel,
+    listState: LazyListState,
+    selectedLevel: String,
+    onLevelChange: (String) -> Unit,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    autoScroll: Boolean,
+    onAutoScrollChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val logs by viewModel.logs.collectAsState()
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
-    val listState = rememberLazyListState()
-
-    var selectedLevel by remember { mutableStateOf("ALL") }
-    var searchQuery by remember { mutableStateOf("") }
-    var autoScroll by remember { mutableStateOf(true) }
+    val coroutineScope = rememberCoroutineScope()
+    val semantic = MaterialTheme.semanticColors
 
     val filteredLogs = remember(logs, selectedLevel, searchQuery) {
         logs.filter { entry ->
-            val matchLevel = if (selectedLevel == "ALL") true else entry.level.equals(selectedLevel, ignoreCase = true)
-            val matchQuery = if (searchQuery.isBlank()) true else {
-                entry.message.contains(searchQuery, ignoreCase = true) || entry.tag.contains(searchQuery, ignoreCase = true)
-            }
+            val matchLevel = selectedLevel == "ALL" || entry.level.equals(selectedLevel, ignoreCase = true)
+            val matchQuery = searchQuery.isBlank() ||
+                entry.message.contains(searchQuery, ignoreCase = true) ||
+                entry.tag.contains(searchQuery, ignoreCase = true)
             matchLevel && matchQuery
         }
     }
 
-    // 自动滚动至底部
-    LaunchedEffect(filteredLogs.size) {
-        if (autoScroll && filteredLogs.isNotEmpty()) {
-            listState.animateScrollToItem(filteredLogs.size - 1)
+    val isAtBottom by remember(listState, filteredLogs.size) {
+        derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            filteredLogs.isEmpty() || lastVisible >= filteredLogs.size - 2
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "运行与挂钩日志",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = "${filteredLogs.size}",
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    // 自动滚动开关
-                    IconButton(onClick = { autoScroll = !autoScroll }) {
-                        Icon(
-                            imageVector = if (autoScroll) Icons.Default.VerticalAlignBottom else Icons.Default.Pause,
-                            contentDescription = if (autoScroll) "自动滚动开" else "自动滚动暂停",
-                            tint = if (autoScroll) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    // 复制全部日志
-                    IconButton(
-                        onClick = {
-                            if (filteredLogs.isEmpty()) {
-                                Toast.makeText(context, "暂无日志可复制", Toast.LENGTH_SHORT).show()
-                                return@IconButton
-                            }
-                            val sb = StringBuilder()
-                            val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
-                            filteredLogs.forEach {
-                                sb.append("[${dateFormat.format(Date(it.timestamp))}] [${it.level}] [${it.tag}]: ${it.message}\n")
-                            }
-                            clipboardManager.setText(AnnotatedString(sb.toString()))
-                            Toast.makeText(context, "已复制 ${filteredLogs.size} 条日志至剪贴板", Toast.LENGTH_SHORT).show()
-                        }
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "复制全部")
-                    }
-
-                    // 清空日志
-                    IconButton(onClick = { viewModel.clearLogs() }) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = "清空日志")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            )
+    LaunchedEffect(filteredLogs.size, autoScroll) {
+        if (autoScroll && filteredLogs.isNotEmpty()) {
+            listState.scrollToItem(filteredLogs.size - 1)
         }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            // 筛选控制栏
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    // 搜索输入
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("搜索日志内容或标签...", fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(20.dp)) {
-                                    Icon(Icons.Default.Close, contentDescription = "清除", modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(8.dp)
-                    )
+    }
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // 级别筛选 FilterChips
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf("ALL" to "全部", "INFO" to "信息", "WARN" to "警告", "ERROR" to "错误").forEach { (key, label) ->
-                            FilterChip(
-                                selected = selectedLevel == key,
-                                onClick = { selectedLevel = key },
-                                label = { Text(label, fontSize = 12.sp) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 日志列表区域
-            if (filteredLogs.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .imePadding()
+    ) {
+        TopAppBar(
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.Terminal,
-                            contentDescription = null,
-                            modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "运行日志",
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
                         Text(
-                            text = "暂无调试日志",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "${filteredLogs.size}",
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "当宿主 iQOO 社区启动或触发凭证提取时，挂钩事件与异常诊断将通过 IPC 实时显示在此处",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
                     }
                 }
-            } else {
-                val dateFormat = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()) }
-
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(vertical = 8.dp)
+            },
+            actions = {
+                IconButton(
+                    onClick = { onAutoScrollChange(!autoScroll) },
+                    modifier = Modifier.size(AppSpacing.MinTouchTarget)
                 ) {
-                    items(filteredLogs, key = { it.id }) { logEntry ->
-                        LogItemCard(
-                            log = logEntry,
-                            timeStr = dateFormat.format(Date(logEntry.timestamp)),
-                            onCopy = {
-                                clipboardManager.setText(AnnotatedString("[${logEntry.tag}] ${logEntry.message}"))
-                                Toast.makeText(context, "已复制单条日志", Toast.LENGTH_SHORT).show()
-                            }
+                    Icon(
+                        imageVector = if (autoScroll) Icons.Outlined.VerticalAlignBottom else Icons.Outlined.Pause,
+                        contentDescription = if (autoScroll) "自动滚动开" else "自动滚动暂停",
+                        tint = if (autoScroll) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+                IconButton(
+                    enabled = filteredLogs.isNotEmpty(),
+                    onClick = {
+                        val sb = StringBuilder()
+                        val fullFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
+                        filteredLogs.forEach {
+                            sb.append("[${fullFormat.format(Date(it.timestamp))}] [${it.level}] [${it.tag}]: ${it.message}\n")
+                        }
+                        copyTextToClipboard(
+                            context = context,
+                            label = "日志",
+                            text = sb.toString(),
+                            toastMessage = "已复制 ${filteredLogs.size} 条日志"
                         )
+                    },
+                    modifier = Modifier.size(AppSpacing.MinTouchTarget)
+                ) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = "复制全部日志")
+                }
+                IconButton(
+                    enabled = logs.isNotEmpty(),
+                    onClick = { viewModel.clearLogs() },
+                    modifier = Modifier.size(AppSpacing.MinTouchTarget)
+                ) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "清空日志")
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+        )
+
+        // 无外框搜索与级别筛选栏
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.ScreenHorizontal, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = {
+                    Text(
+                        text = "搜索标签或日志内容",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(19.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchQueryChange("") },
+                            modifier = Modifier.size(AppSpacing.MinTouchTarget)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "清除搜索",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                shape = RoundedCornerShape(AppRadii.Control),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = semantic.hairline
+                )
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "ALL" to "全部",
+                    "INFO" to "信息",
+                    "WARN" to "警告",
+                    "ERROR" to "错误",
+                    "DEBUG" to "调试"
+                ).forEach { (key, label) ->
+                    FilterChip(
+                        selected = selectedLevel == key,
+                        onClick = { onLevelChange(key) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        shape = RoundedCornerShape(AppRadii.Control),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        HorizontalDivider(thickness = 0.5.dp, color = semantic.hairline)
+
+        // 扁平控制台日志流
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+        ) {
+            when {
+                logs.isEmpty() -> {
+                    EmptyStateView(
+                        icon = Icons.Outlined.Terminal,
+                        title = "暂无调试日志",
+                        description = "宿主启动或触发拉取后，相关运行日志会实时汇聚到这里。"
+                    )
+                }
+                filteredLogs.isEmpty() -> {
+                    EmptyStateView(
+                        icon = Icons.Outlined.SearchOff,
+                        title = "没有匹配的日志",
+                        description = "请调整搜索关键词或日志级别筛选。",
+                        actionLabel = "重置筛选",
+                        onAction = {
+                            onLevelChange("ALL")
+                            onSearchQueryChange("")
+                        }
+                    )
+                }
+                else -> {
+                    val timeFormat = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()) }
+
+                    ScrollbarLazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 20.dp)
+                    ) {
+                        items(filteredLogs, key = { it.id }) { logEntry ->
+                            ConsoleLogRow(
+                                log = logEntry,
+                                timeStr = timeFormat.format(Date(logEntry.timestamp)),
+                                onCopy = {
+                                    copyTextToClipboard(
+                                        context = context,
+                                        label = "单条日志",
+                                        text = "[${logEntry.level}] [${logEntry.tag}] ${logEntry.message}"
+                                    )
+                                }
+                            )
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = semantic.hairline
+                            )
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !isAtBottom,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 24.dp, bottom = 16.dp)
+                    ) {
+                        SmallFloatingActionButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem((filteredLogs.size - 1).coerceAtLeast(0))
+                                }
+                            },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            shape = CircleShape
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = "跳转到底部"
+                            )
+                        }
                     }
                 }
             }
@@ -229,85 +358,75 @@ fun LogsScreen(viewModel: MainViewModel) {
 }
 
 @Composable
-fun LogItemCard(
+private fun ConsoleLogRow(
     log: LogEntry,
     timeStr: String,
     onCopy: () -> Unit
 ) {
-    val levelColor = when (log.level.uppercase()) {
-        "ERROR" -> Color(0xFFE53935)
-        "WARN" -> Color(0xFFFB8C00)
-        "DEBUG" -> Color(0xFF8E24AA)
-        else -> Color(0xFF43A047)
+    val semantic = MaterialTheme.semanticColors
+    val upperLevel = log.level.uppercase(Locale.ROOT)
+    val (levelColor, levelBg) = when (upperLevel) {
+        "ERROR" -> semantic.error to semantic.errorContainer
+        "WARN" -> semantic.warning to semantic.warningContainer
+        "DEBUG" -> semantic.debug to semantic.debugContainer
+        else -> semantic.success to semantic.successContainer
+    }
+    val rowBg = if (upperLevel == "ERROR") {
+        semantic.errorContainer.copy(alpha = 0.35f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
     }
 
-    val containerColor = when (log.level.uppercase()) {
-        "ERROR" -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-    }
-
-    Card(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCopy() },
-        shape = RoundedCornerShape(6.dp),
-        colors = CardDefaults.cardColors(containerColor = containerColor)
+            .background(rowBg)
+            .clickable(onClick = onCopy)
+            .padding(horizontal = AppSpacing.ScreenHorizontal, vertical = 9.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(AppRadii.Badge),
+                color = levelBg
             ) {
-                // 级别胶囊
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = levelColor.copy(alpha = 0.2f)
-                ) {
-                    Text(
-                        text = log.level.uppercase(),
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = levelColor,
-                        fontWeight = FontWeight.Bold,
+                Text(
+                    text = upperLevel,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = 10.sp
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                // Tag 标签
-                Text(
-                    text = log.tag,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.sp
-                )
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                // 时间戳
-                Text(
-                    text = timeStr,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp
+                    ),
+                    color = levelColor
                 )
             }
-
-            Spacer(modifier = Modifier.height(3.dp))
-
-            // 消息正文 (等宽字体，高可读性)
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = log.message,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
-                ),
-                color = MaterialTheme.colorScheme.onSurface
+                text = log.tag,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = timeStr,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = MonospaceFont,
+                    fontSize = 10.5.sp
+                ).merge(TabularNumberStyle),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
         }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = log.message,
+            style = LogTextStyle,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }

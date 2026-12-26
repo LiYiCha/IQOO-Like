@@ -1,242 +1,579 @@
 package com.yc.iqoolike.ui.screens
 
-import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FilterAltOff
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yc.iqoolike.data.TokenModel
-import com.yc.iqoolike.ui.theme.LightSuccess
-import com.yc.iqoolike.ui.theme.LightWarning
+import com.yc.iqoolike.ui.components.EmptyStateView
+import com.yc.iqoolike.ui.components.GroupedSurface
+import com.yc.iqoolike.ui.components.KeyValueRow
+import com.yc.iqoolike.ui.components.MonospaceFieldRow
+import com.yc.iqoolike.ui.components.ScrollbarLazyColumn
+import com.yc.iqoolike.ui.components.StatusDotPill
+import com.yc.iqoolike.ui.components.StatusTone
+import com.yc.iqoolike.ui.components.copyTextToClipboard
+import com.yc.iqoolike.ui.theme.AppRadii
+import com.yc.iqoolike.ui.theme.AppSpacing
+import com.yc.iqoolike.ui.theme.CodeTextStyle
+import com.yc.iqoolike.ui.theme.TabularNumberStyle
+import com.yc.iqoolike.ui.theme.semanticColors
 import com.yc.iqoolike.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryScreen(
     viewModel: MainViewModel,
+    listState: LazyListState,
+    selectedFilter: String,
+    onFilterChange: (String) -> Unit,
+    snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val historyList by viewModel.historyList.collectAsState()
+    val semantic = MaterialTheme.semanticColors
+
     var showClearConfirm by remember { mutableStateOf(false) }
     var selectedItemForDetail by remember { mutableStateOf<TokenModel?>(null) }
+    var pendingDeleteItem by remember { mutableStateOf<TokenModel?>(null) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("历史凭证记录", style = MaterialTheme.typography.titleLarge) },
-                actions = {
-                    if (historyList.isNotEmpty()) {
-                        IconButton(onClick = { showClearConfirm = true }) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "清空历史")
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-            )
+    // 切换页面或销毁时提交尚未撤销的删除
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingDeleteItem?.let {
+                viewModel.removeHistoryItem(it)
+                pendingDeleteItem = null
+            }
         }
-    ) { innerPadding ->
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            if (historyList.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        Icons.Default.DeleteOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(48.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "暂无历史抓取记录",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+    }
+
+    val visibleBaseList = remember(historyList, pendingDeleteItem) {
+        val pendingId = pendingDeleteItem?.id
+        if (pendingId == null) historyList else historyList.filterNot { it.id == pendingId }
+    }
+
+    val counts = remember(visibleBaseList) {
+        val valid = visibleBaseList.count { !it.isExpired && !it.isExpiringSoon }
+        val soon = visibleBaseList.count { it.isExpiringSoon }
+        val expired = visibleBaseList.count { it.isExpired }
+        Triple(valid, soon, expired)
+    }
+
+    val filteredList = remember(visibleBaseList, selectedFilter) {
+        when (selectedFilter) {
+            "VALID" -> visibleBaseList.filter { !it.isExpired && !it.isExpiringSoon }
+            "SOON" -> visibleBaseList.filter { it.isExpiringSoon }
+            "EXPIRED" -> visibleBaseList.filter { it.isExpired }
+            else -> visibleBaseList
+        }
+    }
+
+    fun requestDeleteWithUndo(item: TokenModel) {
+        // 如果之前还有待删除项，先落盘删除
+        pendingDeleteItem?.let { viewModel.removeHistoryItem(it) }
+        pendingDeleteItem = item
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "已删除 UID ${item.userId}",
+                actionLabel = "撤销",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                if (pendingDeleteItem?.id == item.id) {
+                    pendingDeleteItem = null
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(historyList, key = { it.id }) { item ->
-                        HistoryCard(
-                            item = item,
-                            context = context,
-                            onItemClick = { selectedItemForDetail = item },
-                            onDelete = { viewModel.removeHistoryItem(item) }
-                        )
-                    }
+                if (pendingDeleteItem?.id == item.id) {
+                    viewModel.removeHistoryItem(item)
+                    pendingDeleteItem = null
                 }
             }
         }
-
-        // 清空确认弹窗
-        if (showClearConfirm) {
-            AlertDialog(
-                onDismissRequest = { showClearConfirm = false },
-                title = { Text("清空历史记录") },
-                text = { Text("确定要删除本地保存的所有历史 Token 凭证吗？") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        viewModel.clearHistory()
-                        showClearConfirm = false
-                    }) {
-                        Text("确定清空", color = MaterialTheme.colorScheme.error)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showClearConfirm = false }) {
-                        Text("取消")
-                    }
-                }
-            )
-        }
-
-        // 详情弹窗
-        selectedItemForDetail?.let { item ->
-            AlertDialog(
-                onDismissRequest = { selectedItemForDetail = null },
-                title = { Text("凭证详情 (UID: ${item.userId})") },
-                text = {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text("捕获时间: ${item.formattedTime}", style = MaterialTheme.typography.bodySmall)
-                        Text("昵称: ${item.nickname}", style = MaterialTheme.typography.bodySmall)
-                        Text("手机号: ${item.mobile}", style = MaterialTheme.typography.bodySmall)
-                        Text("剩余时间: ${item.remainingDays} 天 (${item.remainingSeconds}s)", style = MaterialTheme.typography.bodySmall)
-                        Text("accessToken:", style = MaterialTheme.typography.labelMedium)
-                        Text(
-                            item.accessToken,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        copyToClipboard(context, "全量 JSON", item.toJson())
-                        selectedItemForDetail = null
-                    }) {
-                        Text("复制 JSON")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { selectedItemForDetail = null }) {
-                        Text("关闭")
-                    }
-                }
-            )
-        }
-    }
-}
-
-@Composable
-fun HistoryCard(
-    item: TokenModel,
-    context: Context,
-    onItemClick: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val statusColor = when {
-        item.isExpired -> MaterialTheme.colorScheme.error
-        item.isExpiringSoon -> LightWarning
-        else -> LightSuccess
     }
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onItemClick),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
+        TopAppBar(
+            title = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "UID: ${item.userId}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        text = "历史记录",
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1
+                    )
+                    if (visibleBaseList.isNotEmpty()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = "${visibleBaseList.size}",
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            actions = {
+                if (visibleBaseList.isNotEmpty()) {
+                    IconButton(
+                        onClick = { showClearConfirm = true },
+                        modifier = Modifier.size(AppSpacing.MinTouchTarget)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "清空历史记录"
+                        )
+                    }
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+        )
+
+        if (visibleBaseList.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = AppSpacing.ScreenHorizontal, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val filters = listOf(
+                    "ALL" to "全部 ${visibleBaseList.size}",
+                    "VALID" to "有效 ${counts.first}",
+                    "SOON" to "临期 ${counts.second}",
+                    "EXPIRED" to "过期 ${counts.third}"
+                )
+                filters.forEach { (key, label) ->
+                    FilterChip(
+                        selected = selectedFilter == key,
+                        onClick = { onFilterChange(key) },
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle)
+                            )
+                        },
+                        shape = RoundedCornerShape(AppRadii.Control),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    )
+                }
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = semantic.hairline)
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                visibleBaseList.isEmpty() -> {
+                    EmptyStateView(
+                        icon = Icons.Outlined.History,
+                        title = "暂无历史凭证",
+                        description = "每次成功获取的 Token 快照会自动归档到这里，方便回溯和复制。"
+                    )
+                }
+                filteredList.isEmpty() -> {
+                    EmptyStateView(
+                        icon = Icons.Outlined.FilterAltOff,
+                        title = "当前筛选下无记录",
+                        description = "切换筛选条件即可查看其余历史凭证。",
+                        actionLabel = "显示全部",
+                        onAction = { onFilterChange("ALL") }
+                    )
+                }
+                else -> {
+                    ScrollbarLazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            horizontal = AppSpacing.ScreenHorizontal,
+                            vertical = 12.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        itemsIndexed(
+                            items = filteredList,
+                            key = { _, item -> item.id }
+                        ) { _, item ->
+                            HistoryItemRow(
+                                item = item,
+                                onClick = { selectedItemForDetail = item },
+                                onCopy = { copyTextToClipboard(context, "accessToken", item.accessToken) },
+                                onDelete = { requestDeleteWithUndo(item) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 清空确认弹窗（可滚动）
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("清空历史记录") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = "确定删除本地保存的全部 ${visibleBaseList.size} 条历史 Token 记录吗？此操作无法撤销。",
+                        style = MaterialTheme.typography.bodyMedium.merge(TabularNumberStyle)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteItem = null
+                    viewModel.clearHistory()
+                    showClearConfirm = false
+                }) {
+                    Text("确定清空", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
+    // 全字段可滚动详情 ModalBottomSheet
+    selectedItemForDetail?.let { item ->
+        TokenDetailBottomSheet(
+            item = item,
+            onDismiss = { selectedItemForDetail = null },
+            onCopyField = { label, value -> copyTextToClipboard(context, label, value) }
+        )
+    }
+}
+
+@Composable
+private fun HistoryItemRow(
+    item: TokenModel,
+    onClick: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val semantic = MaterialTheme.semanticColors
+    val (statusText, statusColor) = when {
+        item.isExpired -> "已过期" to semantic.error
+        item.isExpiringSoon -> "临期 · 剩 ${item.remainingDays} 天" to semantic.warning
+        else -> "剩 ${item.remainingDays} 天" to semantic.success
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(AppRadii.Card))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(AppRadii.Card),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(0.5.dp, semantic.hairline)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 语义状态小圆点
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(statusColor)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (item.userId > 0L) "UID ${item.userId}" else "未识别 UID",
+                        style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = when {
-                            item.isExpired -> "已过期"
-                            item.isExpiringSoon -> "剩 ${item.remainingDays} 天"
-                            else -> "剩 ${item.remainingDays} 天"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
                         color = statusColor,
-                        fontWeight = FontWeight.SemiBold
+                        maxLines = 1
                     )
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
                         text = item.shortTime,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = item.accessToken,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    text = item.accessToken.ifEmpty { "空凭证" },
+                    style = CodeTextStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
             IconButton(
-                onClick = { copyToClipboard(context, "accessToken", item.accessToken) },
-                modifier = Modifier.size(36.dp)
+                onClick = onCopy,
+                enabled = item.accessToken.isNotEmpty(),
+                modifier = Modifier.size(AppSpacing.MinTouchTarget)
             ) {
-                Icon(Icons.Default.ContentCopy, contentDescription = "复制", modifier = Modifier.size(18.dp))
+                Icon(
+                    imageVector = Icons.Outlined.ContentCopy,
+                    contentDescription = "复制 accessToken",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             IconButton(
                 onClick = onDelete,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(AppSpacing.MinTouchTarget)
             ) {
                 Icon(
-                    Icons.Default.Delete,
-                    contentDescription = "删除",
-                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
-                    modifier = Modifier.size(18.dp)
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "删除记录",
+                    modifier = Modifier.size(19.dp),
+                    tint = semantic.error.copy(alpha = 0.85f)
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TokenDetailBottomSheet(
+    item: TokenModel,
+    onDismiss: () -> Unit,
+    onCopyField: (String, String) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val semantic = MaterialTheme.semanticColors
+    val (statusLabel, statusTone) = when {
+        item.isExpired -> "已过期" to StatusTone.Error
+        item.isExpiringSoon -> "临期 · 剩 ${item.remainingDays} 天" to StatusTone.Warning
+        else -> "有效 · 剩 ${item.remainingDays} 天" to StatusTone.Success
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = AppRadii.Sheet, topEnd = AppRadii.Sheet)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppSpacing.ScreenHorizontal),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (item.userId > 0L) "UID ${item.userId}" else "凭证详情",
+                        style = MaterialTheme.typography.titleLarge.merge(TabularNumberStyle),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    StatusDotPill(label = statusLabel, tone = statusTone)
+                }
+                Text(
+                    text = "捕获时间 ${item.formattedTime} · 来源 ${item.source}",
+                    style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(thickness = 0.5.dp, color = semantic.hairline)
+
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = AppSpacing.ScreenHorizontal, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                GroupedSurface {
+                    MonospaceFieldRow(
+                        label = "accessToken",
+                        value = item.accessToken,
+                        maxCollapsedLines = 4,
+                        onCopy = { onCopyField("accessToken", item.accessToken) }
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = semantic.hairline)
+                    KeyValueRow(
+                        label = "nickname",
+                        value = item.nickname,
+                        onCopy = { onCopyField("nickname", item.nickname) }
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = semantic.hairline)
+                    KeyValueRow(
+                        label = "mobile",
+                        value = item.mobile,
+                        monospaceValue = true,
+                        onCopy = { onCopyField("mobile", item.mobile) }
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = semantic.hairline)
+                    KeyValueRow(
+                        label = "expiresIn",
+                        value = "${item.expiresIn}s（剩 ${item.remainingSeconds}s）",
+                        monospaceValue = true,
+                        onCopy = { onCopyField("expiresIn", item.expiresIn.toString()) }
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = semantic.hairline)
+                    KeyValueRow(
+                        label = "versionCode",
+                        value = item.versionCode.toString(),
+                        monospaceValue = true,
+                        onCopy = { onCopyField("versionCode", item.versionCode.toString()) }
+                    )
+                }
+
+                GroupedSurface {
+                    MonospaceFieldRow(
+                        label = "openid",
+                        value = item.openid,
+                        emptyPlaceholder = "空",
+                        onCopy = { onCopyField("openid", item.openid) }
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = semantic.hairline)
+                    MonospaceFieldRow(
+                        label = "vivotoken",
+                        value = item.vivotoken,
+                        emptyPlaceholder = "空",
+                        onCopy = { onCopyField("vivotoken", item.vivotoken) }
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = semantic.hairline)
+                    MonospaceFieldRow(
+                        label = "x-visitor",
+                        value = item.xVisitor,
+                        emptyPlaceholder = "空",
+                        onCopy = { onCopyField("x-visitor", item.xVisitor) }
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = semantic.hairline)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppSpacing.ScreenHorizontal, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onCopyField("KEY=VALUE", item.toKeyValueString()) },
+                    shape = RoundedCornerShape(AppRadii.Control),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(AppSpacing.MinTouchTarget)
+                ) {
+                    Text("复制 KV")
+                }
+                Button(
+                    onClick = {
+                        onCopyField("完整 JSON", item.toJson())
+                        onDismiss()
+                    },
+                    shape = RoundedCornerShape(AppRadii.Control),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(AppSpacing.MinTouchTarget)
+                ) {
+                    Text("复制 JSON")
+                }
             }
         }
     }

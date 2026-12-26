@@ -48,11 +48,15 @@ class MainViewModel : ViewModel() {
     private val _isFetching = MutableStateFlow(false)
     val isFetching: StateFlow<Boolean> = _isFetching.asStateFlow()
 
+    private val _fetchElapsedSeconds = MutableStateFlow(0)
+    val fetchElapsedSeconds: StateFlow<Int> = _fetchElapsedSeconds.asStateFlow()
+
     private val _statusMessage = MutableStateFlow("")
     val statusMessage: StateFlow<String> = _statusMessage.asStateFlow()
 
     private var currentNonce: String = ""
     private var timeoutJob: Job? = null
+    private var elapsedJob: Job? = null
 
     init {
         if (isModuleActiveNative()) {
@@ -119,6 +123,7 @@ class MainViewModel : ViewModel() {
     fun fetchToken(context: Context) {
         if (_isFetching.value) return
         _isFetching.value = true
+        _fetchElapsedSeconds.value = 0
         _statusMessage.value = "正在向 iQOO 社区发送拉取指令..."
 
         currentNonce = SecurityUtil.generateNonce()
@@ -131,19 +136,43 @@ class MainViewModel : ViewModel() {
             context.sendBroadcast(pullIntent)
             Log.i(TAG, "已发送显式拉取广播: $ACTION_PULL, nonce=$currentNonce")
 
+            elapsedJob?.cancel()
+            elapsedJob = viewModelScope.launch {
+                while (_isFetching.value) {
+                    delay(1000L)
+                    if (_isFetching.value) {
+                        _fetchElapsedSeconds.value += 1
+                    }
+                }
+            }
+
             // 启动 15 秒超时倒计时
             timeoutJob?.cancel()
             timeoutJob = viewModelScope.launch {
                 delay(15000L)
                 if (_isFetching.value) {
+                    elapsedJob?.cancel()
                     _isFetching.value = false
                     _statusMessage.value = "请求超时：目标进程可能未启动或 Hook 未命中"
                 }
             }
         } catch (e: Exception) {
+            elapsedJob?.cancel()
             _isFetching.value = false
             _statusMessage.value = "发送广播失败: ${e.message}"
         }
+    }
+
+    /**
+     * 取消当前拉取等待
+     */
+    fun cancelFetch() {
+        if (!_isFetching.value) return
+        timeoutJob?.cancel()
+        elapsedJob?.cancel()
+        _isFetching.value = false
+        _fetchElapsedSeconds.value = 0
+        _statusMessage.value = "已取消本次获取"
     }
 
     /**
@@ -162,8 +191,10 @@ class MainViewModel : ViewModel() {
         val token = TokenModel.fromJson(json)
         if (token != null) {
             timeoutJob?.cancel()
+            elapsedJob?.cancel()
             repository.saveToken(token)
             _isFetching.value = false
+            _fetchElapsedSeconds.value = 0
             _statusMessage.value = "获取成功（来源：${token.source}）"
             Log.i(TAG, "成功保存来自 Hook 的 Token: userId=${token.userId}")
         }
