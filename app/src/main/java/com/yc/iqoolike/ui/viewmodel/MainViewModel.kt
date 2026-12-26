@@ -1,13 +1,12 @@
 package com.yc.iqoolike.ui.viewmodel
 
-import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yc.iqoolike.IQOOApplication
-import com.yc.iqoolike.data.AppLogger
+import com.yc.iqoolike.data.Constants
 import com.yc.iqoolike.data.LogEntry
 import com.yc.iqoolike.data.SecurityUtil
 import com.yc.iqoolike.data.TokenModel
@@ -17,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 class MainViewModel : ViewModel() {
@@ -27,14 +27,6 @@ class MainViewModel : ViewModel() {
     val historyList: StateFlow<List<TokenModel>> = repository.historyList
     val logs: StateFlow<List<LogEntry>> = repository.logs
     val isBypassSignatureEnabled: StateFlow<Boolean> = repository.isBypassSignatureEnabled
-
-    fun setBypassSignatureEnabled(enabled: Boolean) {
-        repository.setBypassSignatureEnabled(enabled)
-    }
-
-    fun clearLogs() {
-        repository.clearLogs()
-    }
 
     val isModuleActive: StateFlow<Boolean> = repository.isModuleActive
     val targetPid: StateFlow<Int> = repository.targetPid
@@ -55,6 +47,8 @@ class MainViewModel : ViewModel() {
     val statusMessage: StateFlow<String> = _statusMessage.asStateFlow()
 
     private var currentNonce: String = ""
+    private var ignoredTokenId: String? = null
+    private var pendingFetchAfterPong: Boolean = false
     private var timeoutJob: Job? = null
     private var elapsedJob: Job? = null
 
@@ -62,6 +56,33 @@ class MainViewModel : ViewModel() {
         if (isModuleActiveNative()) {
             setModuleActive(true)
         }
+
+        // 统一监听静态广播接收器写入的心跳更新
+        viewModelScope.launch {
+            repository.lastHeartbeat.drop(1).collect { hb ->
+                val pid = repository.targetPid.value
+                if (hb > 0L && pid > 0) {
+                    handleHostReady(pid)
+                }
+            }
+        }
+
+        // 统一监听静态广播接收器写入的新凭证，避免前台等待态卡住
+        viewModelScope.launch {
+            repository.latestToken.drop(1).collect { token ->
+                if (token != null && _isFetching.value && token.id != ignoredTokenId) {
+                    completeFetchSuccess(token)
+                }
+            }
+        }
+    }
+
+    fun setBypassSignatureEnabled(enabled: Boolean) {
+        repository.setBypassSignatureEnabled(enabled)
+    }
+
+    fun clearLogs() {
+        repository.clearLogs()
     }
 
     /**
@@ -82,52 +103,74 @@ class MainViewModel : ViewModel() {
      */
     fun onPongReceived(pid: Int) {
         repository.updateHeartbeat(pid)
+        handleHostReady(pid)
+    }
+
+    private fun handleHostReady(pid: Int) {
         _isTargetRunning.value = true
-        _statusMessage.value = "✓ 模块已在宿主中就绪 (PID: $pid)"
-        Log.i(TAG, "收到宿主回传 PONG 心跳，已标记宿主存活且模块激活 (PID: $pid)")
+        if (pendingFetchAfterPong && _isFetching.value) {
+            pendingFetchAfterPong = false
+            _statusMessage.value = "宿主已就绪 (PID: $pid)，正在发送拉取指令..."
+            sendPullBroadcast(IQOOApplication.instance)
+        } else if (!_isFetching.value) {
+            _statusMessage.value = "模块已在宿主中就绪 (PID: $pid)"
+        }
+        Log.i(TAG, "收到宿主回传 PONG 心跳 (PID: $pid)")
     }
 
     /**
-     * 刷新环境状态（目标 App 安装与进程存活状态）
+     * 刷新环境状态（目标 App 安装与心跳存活状态）
      */
     fun refreshEnvironmentStatus(context: Context) {
-        try {
-            val pm = context.packageManager
-            pm.getPackageInfo(TARGET_PKG, 0)
-            _isTargetInstalled.value = true
-        } catch (e: Exception) {
-            _isTargetInstalled.value = false
+        _isTargetInstalled.value = try {
+            context.packageManager.getPackageInfo(TARGET_PKG, 0)
+            true
+        } catch (_: Exception) {
+            false
         }
 
-        // 检查最近是否有心跳（60秒内收到过PONG，标记目标运行中）
         val lastHb = repository.lastHeartbeat.value
         val pid = repository.targetPid.value
-        if (pid > 0 && System.currentTimeMillis() - lastHb < 60000L) {
-            _isTargetRunning.value = true
-        }
+        _isTargetRunning.value = pid > 0 && System.currentTimeMillis() - lastHb < HEARTBEAT_TIMEOUT_MS
 
-        // 发送 PING 广播主动探测宿主进程与 Hook 激活状态（完美绕过 Android 14 getRunningAppProcesses 跨进程权限盲区）
-        try {
-            val pingIntent = Intent(com.yc.iqoolike.data.Constants.ACTION_PING).apply {
-                setPackage(TARGET_PKG)
-            }
-            context.sendBroadcast(pingIntent)
-        } catch (e: Exception) {
-            // Ignore
-        }
+        sendPingBroadcast(context)
     }
 
     /**
-     * 发起主动拉取凭证指令
+     * 发起主动拉取凭证指令；若目标进程未就绪，先拉起并等待 PONG 后再补发 PULL
      */
     fun fetchToken(context: Context) {
         if (_isFetching.value) return
         _isFetching.value = true
         _fetchElapsedSeconds.value = 0
-        _statusMessage.value = "正在向 iQOO 社区发送拉取指令..."
-
         currentNonce = SecurityUtil.generateNonce()
 
+        startFetchTimers()
+
+        if (!_isTargetRunning.value && _isTargetInstalled.value) {
+            pendingFetchAfterPong = true
+            _statusMessage.value = "正在拉起 iQOO 社区，等待宿主就绪..."
+            launchTargetAppInternal(context)
+            sendPingBroadcast(context)
+        } else {
+            pendingFetchAfterPong = false
+            _statusMessage.value = "正在向 iQOO 社区发送拉取指令..."
+            sendPullBroadcast(context)
+        }
+    }
+
+    private fun sendPingBroadcast(context: Context) {
+        try {
+            val pingIntent = Intent(Constants.ACTION_PING).apply {
+                setPackage(TARGET_PKG)
+            }
+            context.sendBroadcast(pingIntent)
+        } catch (_: Exception) {
+            // Ignore
+        }
+    }
+
+    private fun sendPullBroadcast(context: Context) {
         try {
             val pullIntent = Intent(ACTION_PULL).apply {
                 setPackage(TARGET_PKG)
@@ -135,32 +178,44 @@ class MainViewModel : ViewModel() {
             }
             context.sendBroadcast(pullIntent)
             Log.i(TAG, "已发送显式拉取广播: $ACTION_PULL, nonce=$currentNonce")
-
-            elapsedJob?.cancel()
-            elapsedJob = viewModelScope.launch {
-                while (_isFetching.value) {
-                    delay(1000L)
-                    if (_isFetching.value) {
-                        _fetchElapsedSeconds.value += 1
-                    }
-                }
-            }
-
-            // 启动 15 秒超时倒计时
-            timeoutJob?.cancel()
-            timeoutJob = viewModelScope.launch {
-                delay(15000L)
-                if (_isFetching.value) {
-                    elapsedJob?.cancel()
-                    _isFetching.value = false
-                    _statusMessage.value = "请求超时：目标进程可能未启动或 Hook 未命中"
-                }
-            }
         } catch (e: Exception) {
-            elapsedJob?.cancel()
+            cancelTimers()
+            pendingFetchAfterPong = false
             _isFetching.value = false
             _statusMessage.value = "发送广播失败: ${e.message}"
         }
+    }
+
+    private fun startFetchTimers() {
+        cancelTimers()
+        elapsedJob = viewModelScope.launch {
+            while (_isFetching.value) {
+                delay(1000L)
+                if (_isFetching.value) {
+                    _fetchElapsedSeconds.value += 1
+                }
+            }
+        }
+        timeoutJob = viewModelScope.launch {
+            delay(FETCH_TIMEOUT_MS)
+            if (_isFetching.value) {
+                cancelTimers()
+                val wasWaitingHost = pendingFetchAfterPong
+                pendingFetchAfterPong = false
+                currentNonce = ""
+                _isFetching.value = false
+                _statusMessage.value = if (wasWaitingHost) {
+                    "等待宿主心跳超时：请确认模块作用域已启用"
+                } else {
+                    "请求超时：目标进程可能未启动或 Hook 未命中"
+                }
+            }
+        }
+    }
+
+    private fun cancelTimers() {
+        timeoutJob?.cancel()
+        elapsedJob?.cancel()
     }
 
     /**
@@ -168,53 +223,74 @@ class MainViewModel : ViewModel() {
      */
     fun cancelFetch() {
         if (!_isFetching.value) return
-        timeoutJob?.cancel()
-        elapsedJob?.cancel()
+        cancelTimers()
+        pendingFetchAfterPong = false
+        currentNonce = ""
         _isFetching.value = false
         _fetchElapsedSeconds.value = 0
         _statusMessage.value = "已取消本次获取"
     }
 
     /**
-     * 处理收到的回传凭证结果
+     * 处理收到的回传凭证结果（含 nonce 匹配防串包/重放）
      */
     fun onResultReceived(json: String?, sig: String?, nonce: String?) {
         if (json.isNullOrEmpty()) return
 
-        // 校验 HMAC 签名防伪造
-        val isValidSig = SecurityUtil.verifySignature(json, sig ?: "")
-        if (!isValidSig) {
+        if (!SecurityUtil.verifySignature(json, sig ?: "")) {
             Log.w(TAG, "接收到的结果 HMAC 签名校验未通过，丢弃数据")
             return
         }
 
-        val token = TokenModel.fromJson(json)
-        if (token != null) {
-            timeoutJob?.cancel()
-            elapsedJob?.cancel()
+        val token = TokenModel.fromJson(json) ?: return
+
+        // 若正在进行主动拉取且响应携带了不匹配的 nonce，则忽略本次主动拉取结算
+        if (_isFetching.value && currentNonce.isNotEmpty() && !nonce.isNullOrEmpty() && nonce != currentNonce) {
+            Log.w(TAG, "收到不匹配的响应 nonce，继续等待当前拉取结果")
+            ignoredTokenId = token.id
             repository.saveToken(token)
-            _isFetching.value = false
-            _fetchElapsedSeconds.value = 0
-            _statusMessage.value = "获取成功（来源：${token.source}）"
-            Log.i(TAG, "成功保存来自 Hook 的 Token: userId=${token.userId}")
+            return
         }
+
+        ignoredTokenId = null
+        repository.saveToken(token)
+        completeFetchSuccess(token)
+    }
+
+    private fun completeFetchSuccess(token: TokenModel) {
+        cancelTimers()
+        pendingFetchAfterPong = false
+        currentNonce = ""
+        ignoredTokenId = null
+        _isFetching.value = false
+        _fetchElapsedSeconds.value = 0
+        _statusMessage.value = "获取成功（来源：${token.source}）"
+        Log.i(TAG, "成功保存来自 Hook 的 Token: userId=${token.userId}")
     }
 
     /**
      * 拉起 iQOO 社区（仅拉起进程，无需手动登录）
      */
     fun launchTargetApp(context: Context) {
-        try {
+        if (launchTargetAppInternal(context)) {
+            _statusMessage.value = "已唤起 iQOO 社区进程"
+        }
+    }
+
+    private fun launchTargetAppInternal(context: Context): Boolean {
+        return try {
             val intent = context.packageManager.getLaunchIntentForPackage(TARGET_PKG)
             if (intent != null) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
-                _statusMessage.value = "已唤起 iQOO 社区进程"
+                true
             } else {
                 _statusMessage.value = "未找到 iQOO 社区应用"
+                false
             }
         } catch (e: Exception) {
             _statusMessage.value = "唤起失败: ${e.message}"
+            false
         }
     }
 
@@ -230,5 +306,7 @@ class MainViewModel : ViewModel() {
         private const val TAG = "IQOO_MainViewModel"
         const val TARGET_PKG = "com.iqoo.bbs"
         const val ACTION_PULL = "iqoobbs.action.PULL"
+        private const val HEARTBEAT_TIMEOUT_MS = 60_000L
+        private const val FETCH_TIMEOUT_MS = 15_000L
     }
 }

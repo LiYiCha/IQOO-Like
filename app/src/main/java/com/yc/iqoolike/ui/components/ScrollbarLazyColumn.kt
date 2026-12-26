@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,6 +38,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -60,6 +62,8 @@ fun ScrollbarLazyColumn(
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var showThumb by remember { mutableStateOf(false) }
+    var lastTargetIndex by remember { mutableIntStateOf(-1) }
+    var scrollJob by remember { mutableStateOf<Job?>(null) }
 
     val scrollInfo by remember(state) {
         derivedStateOf {
@@ -129,8 +133,12 @@ fun ScrollbarLazyColumn(
                 val targetFraction = ((rawY - thumbHeightPx / 2f) / maxOffsetPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                 dragFraction = targetFraction
                 val targetIndex = (targetFraction * (totalItems - 1).coerceAtLeast(0)).roundToInt()
-                coroutineScope.launch {
-                    state.scrollToItem(targetIndex)
+                if (targetIndex != lastTargetIndex) {
+                    lastTargetIndex = targetIndex
+                    scrollJob?.cancel()
+                    scrollJob = coroutineScope.launch {
+                        state.scrollToItem(targetIndex)
+                    }
                 }
             }
 
@@ -151,10 +159,17 @@ fun ScrollbarLazyColumn(
                             onDragStart = { offset ->
                                 isDragging = true
                                 showThumb = true
+                                lastTargetIndex = -1
                                 jumpToFraction(offset.y)
                             },
-                            onDragEnd = { isDragging = false },
-                            onDragCancel = { isDragging = false },
+                            onDragEnd = {
+                                isDragging = false
+                                lastTargetIndex = -1
+                            },
+                            onDragCancel = {
+                                isDragging = false
+                                lastTargetIndex = -1
+                            },
                             onVerticalDrag = { change, _ ->
                                 change.consume()
                                 jumpToFraction(change.position.y)

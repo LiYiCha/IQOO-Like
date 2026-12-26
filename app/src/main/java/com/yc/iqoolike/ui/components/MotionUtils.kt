@@ -14,10 +14,16 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 
 object AppMotion {
     fun <T> snappySpring() = spring<T>(
@@ -47,15 +53,29 @@ object AppMotion {
     }
 }
 
+private fun isSystemReducedMotion(): Boolean = try {
+    !ValueAnimator.areAnimatorsEnabled()
+} catch (_: Exception) {
+    false
+}
+
 @Composable
 fun rememberReducedMotion(): Boolean {
-    return remember {
-        try {
-            !ValueAnimator.areAnimatorsEnabled()
-        } catch (_: Exception) {
-            false
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var reducedMotion by remember { mutableStateOf(isSystemReducedMotion()) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                reducedMotion = isSystemReducedMotion()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
+    return reducedMotion
 }
 
 @Composable

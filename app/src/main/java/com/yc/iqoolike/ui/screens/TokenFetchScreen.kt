@@ -392,12 +392,7 @@ fun TokenFetchScreen(
         BottomFetchBar(
             isFetching = isFetching,
             elapsedSeconds = fetchElapsed,
-            onFetch = {
-                if (!isTargetRunning) {
-                    viewModel.launchTargetApp(context)
-                }
-                viewModel.fetchToken(context)
-            },
+            onFetch = { viewModel.fetchToken(context) },
             onCancel = { viewModel.cancelFetch() }
         )
     }
@@ -454,7 +449,8 @@ private fun HeroTokenCard(
                 }
             }
 
-            // 单屏唯一大数字：剩余有效天数
+            // 单屏唯一大数字：剩余有效时间（自动切换天/小时单位）
+            val (heroValue, heroUnit) = token.remainingHeroDisplay
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -464,13 +460,13 @@ private fun HeroTokenCard(
             ) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                        text = "${token.remainingDays}",
+                        text = heroValue,
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "天剩余",
+                        text = heroUnit,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 6.dp)

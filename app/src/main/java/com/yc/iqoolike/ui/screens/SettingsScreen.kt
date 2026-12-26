@@ -17,9 +17,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.yc.iqoolike.BuildConfig
 import com.yc.iqoolike.ui.components.GroupedSurface
 import com.yc.iqoolike.ui.components.SectionHeader
 import com.yc.iqoolike.ui.components.StatusDotPill
@@ -133,7 +134,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "v1.0.0 · Build 20260911",
+                        text = "v${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}",
                         style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -242,7 +243,7 @@ fun SettingsScreen(
                                 modifier = Modifier.size(AppSpacing.MinTouchTarget)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.OpenInNew,
+                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                                     contentDescription = "拉起 iQOO 社区"
                                 )
                             }

@@ -98,10 +98,11 @@ fun HistoryScreen(
     var selectedItemForDetail by remember { mutableStateOf<TokenModel?>(null) }
     var pendingDeleteItem by remember { mutableStateOf<TokenModel?>(null) }
 
-    // 切换页面或销毁时提交尚未撤销的删除
+    // 切换页面或销毁时提交尚未撤销的删除并关闭失效的 Snackbar
     DisposableEffect(Unit) {
         onDispose {
             pendingDeleteItem?.let {
+                snackbarHostState.currentSnackbarData?.dismiss()
                 viewModel.removeHistoryItem(it)
                 pendingDeleteItem = null
             }
@@ -330,8 +331,8 @@ private fun HistoryItemRow(
     val semantic = MaterialTheme.semanticColors
     val (statusText, statusColor) = when {
         item.isExpired -> "已过期" to semantic.error
-        item.isExpiringSoon -> "临期 · 剩 ${item.remainingDays} 天" to semantic.warning
-        else -> "剩 ${item.remainingDays} 天" to semantic.success
+        item.isExpiringSoon -> "临期 · ${item.remainingSummary}" to semantic.warning
+        else -> item.remainingSummary to semantic.success
     }
 
     Surface(
@@ -436,8 +437,8 @@ private fun TokenDetailBottomSheet(
     val semantic = MaterialTheme.semanticColors
     val (statusLabel, statusTone) = when {
         item.isExpired -> "已过期" to StatusTone.Error
-        item.isExpiringSoon -> "临期 · 剩 ${item.remainingDays} 天" to StatusTone.Warning
-        else -> "有效 · 剩 ${item.remainingDays} 天" to StatusTone.Success
+        item.isExpiringSoon -> "临期 · ${item.remainingSummary}" to StatusTone.Warning
+        else -> "有效 · ${item.remainingSummary}" to StatusTone.Success
     }
 
     ModalBottomSheet(

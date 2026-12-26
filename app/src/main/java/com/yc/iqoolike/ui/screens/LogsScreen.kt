@@ -327,6 +327,7 @@ fun LogsScreen(
                         }
                     }
 
+                    // 外层有 ColumnScope，需显式调用顶层 AnimatedVisibility 避免接收器歧义
                     androidx.compose.animation.AnimatedVisibility(
                         visible = !isAtBottom,
                         enter = fadeIn(),

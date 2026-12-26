@@ -113,10 +113,8 @@ dependencies {
     compileOnly(libs.xposed.api)
 
     // Persistence & IPC
-    implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.gson)
-    implementation(libs.okhttp)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

@@ -81,15 +81,8 @@
 }
 
 # ------------------------------------------------------------------------------
-# 5. Third-party Libraries (OkHttp / Okio / Coroutines)
+# 5. Third-party Libraries (Coroutines)
 # ------------------------------------------------------------------------------
--dontwarn okhttp3.**
--dontwarn okio.**
--dontwarn javax.annotation.**
--dontwarn org.conscrypt.**
--dontwarn org.bouncycastle.**
--dontwarn org.openjsse.**
-
 -keepclassmembers class kotlinx.coroutines.** {
     volatile <fields>;
 }
