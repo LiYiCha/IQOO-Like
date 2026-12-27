@@ -65,9 +65,10 @@ fun MainScreen(viewModel: MainViewModel) {
     val settingsScrollState = rememberScrollState()
 
     var historyFilter by rememberSaveable { mutableStateOf("ALL") }
-    var logsSelectedLevel by rememberSaveable { mutableStateOf("ALL") }
+    var logsSelectedLevel by rememberSaveable { mutableStateOf("V") }
     var logsSearchQuery by rememberSaveable { mutableStateOf("") }
     var logsAutoScroll by rememberSaveable { mutableStateOf(true) }
+    var logsSoftWrap by rememberSaveable { mutableStateOf(true) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -146,7 +147,9 @@ fun MainScreen(viewModel: MainViewModel) {
                         searchQuery = logsSearchQuery,
                         onSearchQueryChange = { logsSearchQuery = it },
                         autoScroll = logsAutoScroll,
-                        onAutoScrollChange = { logsAutoScroll = it }
+                        onAutoScrollChange = { logsAutoScroll = it },
+                        softWrap = logsSoftWrap,
+                        onSoftWrapChange = { logsSoftWrap = it }
                     )
                     NavigationTab.SETTINGS -> SettingsScreen(
                         viewModel = viewModel,

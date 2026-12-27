@@ -1,8 +1,8 @@
 package com.yc.iqoolike.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,12 +18,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VerticalAlignBottom
+import androidx.compose.material.icons.outlined.WrapText
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -58,8 +59,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yc.iqoolike.data.LogEntry
@@ -69,7 +72,6 @@ import com.yc.iqoolike.ui.components.copyTextToClipboard
 import com.yc.iqoolike.ui.theme.AppRadii
 import com.yc.iqoolike.ui.theme.AppSpacing
 import com.yc.iqoolike.ui.theme.LogTextStyle
-import com.yc.iqoolike.ui.theme.MonospaceFont
 import com.yc.iqoolike.ui.theme.TabularNumberStyle
 import com.yc.iqoolike.ui.theme.semanticColors
 import com.yc.iqoolike.ui.viewmodel.MainViewModel
@@ -77,6 +79,36 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private enum class LogPriority(
+    val code: String,
+    val rank: Int,
+    val label: String
+) {
+    VERBOSE("V", 0, "V"),
+    DEBUG("D", 1, "D"),
+    INFO("I", 2, "I"),
+    WARN("W", 3, "W"),
+    ERROR("E", 4, "E"),
+    FATAL("F", 5, "F");
+
+    companion object {
+        fun from(raw: String): LogPriority = when (raw.uppercase(Locale.ROOT)) {
+            "V", "VERBOSE" -> VERBOSE
+            "D", "DEBUG" -> DEBUG
+            "I", "INFO" -> INFO
+            "W", "WARN", "WARNING" -> WARN
+            "E", "ERROR" -> ERROR
+            "F", "FATAL", "A", "ASSERT" -> FATAL
+            else -> INFO
+        }
+    }
+}
+
+private fun formatLogcatTimeLine(entry: LogEntry, timeStr: String): String {
+    val priority = LogPriority.from(entry.level)
+    return "$timeStr ${priority.code}/${entry.tag}: ${entry.message}"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,20 +121,26 @@ fun LogsScreen(
     onSearchQueryChange: (String) -> Unit,
     autoScroll: Boolean,
     onAutoScrollChange: (Boolean) -> Unit,
+    softWrap: Boolean,
+    onSoftWrapChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val logs by viewModel.logs.collectAsState()
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val semantic = MaterialTheme.semanticColors
+    val horizontalScrollState = rememberScrollState()
 
-    val filteredLogs = remember(logs, selectedLevel, searchQuery) {
+    val minPriority = remember(selectedLevel) { LogPriority.from(selectedLevel) }
+    val timeFormat = remember { SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.getDefault()) }
+
+    val filteredLogs = remember(logs, minPriority, searchQuery) {
         logs.filter { entry ->
-            val matchLevel = selectedLevel == "ALL" || entry.level.equals(selectedLevel, ignoreCase = true)
+            val matchPriority = LogPriority.from(entry.level).rank >= minPriority.rank
             val matchQuery = searchQuery.isBlank() ||
                 entry.message.contains(searchQuery, ignoreCase = true) ||
                 entry.tag.contains(searchQuery, ignoreCase = true)
-            matchLevel && matchQuery
+            matchPriority && matchQuery
         }
     }
 
@@ -132,7 +170,7 @@ fun LogsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "运行日志",
+                        text = "Logcat",
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1
                     )
@@ -151,6 +189,20 @@ fun LogsScreen(
             },
             actions = {
                 IconButton(
+                    onClick = { onSoftWrapChange(!softWrap) },
+                    modifier = Modifier.size(AppSpacing.MinTouchTarget)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WrapText,
+                        contentDescription = if (softWrap) "切换为不换行横滑" else "切换为自动换行",
+                        tint = if (softWrap) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+                IconButton(
                     onClick = { onAutoScrollChange(!autoScroll) },
                     modifier = Modifier.size(AppSpacing.MinTouchTarget)
                 ) {
@@ -168,15 +220,14 @@ fun LogsScreen(
                     enabled = filteredLogs.isNotEmpty(),
                     onClick = {
                         val sb = StringBuilder()
-                        val fullFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
-                        filteredLogs.forEach {
-                            sb.append("[${fullFormat.format(Date(it.timestamp))}] [${it.level}] [${it.tag}]: ${it.message}\n")
+                        filteredLogs.forEach { entry ->
+                            sb.appendLine(formatLogcatTimeLine(entry, timeFormat.format(Date(entry.timestamp))))
                         }
                         copyTextToClipboard(
                             context = context,
-                            label = "日志",
-                            text = sb.toString(),
-                            toastMessage = "已复制 ${filteredLogs.size} 条日志"
+                            label = "Logcat",
+                            text = sb.toString().trimEnd('\n'),
+                            toastMessage = "已复制 ${filteredLogs.size} 行日志"
                         )
                     },
                     modifier = Modifier.size(AppSpacing.MinTouchTarget)
@@ -194,7 +245,7 @@ fun LogsScreen(
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
         )
 
-        // 无外框搜索与级别筛选栏
+        // 搜索与标准 Logcat 最低优先级筛选栏（V/D/I/W/E/F）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -207,7 +258,7 @@ fun LogsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
                     Text(
-                        text = "搜索标签或日志内容",
+                        text = "筛选 tag 或日志内容",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 },
@@ -247,19 +298,23 @@ fun LogsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(
-                    "ALL" to "全部",
-                    "INFO" to "信息",
-                    "WARN" to "警告",
-                    "ERROR" to "错误",
-                    "DEBUG" to "调试"
-                ).forEach { (key, label) ->
+                LogPriority.entries.forEach { priority ->
+                    val labelText = when (priority) {
+                        LogPriority.VERBOSE -> "V 全部"
+                        LogPriority.FATAL -> "F"
+                        else -> "${priority.label}+"
+                    }
                     FilterChip(
-                        selected = selectedLevel == key,
-                        onClick = { onLevelChange(key) },
-                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        selected = minPriority == priority,
+                        onClick = { onLevelChange(priority.code) },
+                        label = {
+                            Text(
+                                text = labelText,
+                                style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle)
+                            )
+                        },
                         shape = RoundedCornerShape(AppRadii.Control),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -270,59 +325,57 @@ fun LogsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         HorizontalDivider(thickness = 0.5.dp, color = semantic.hairline)
 
-        // 扁平控制台日志流
+        // 连续 Android Logcat (-v time) 等宽文本流，无卡片与条目分割线
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
         ) {
             when {
                 logs.isEmpty() -> {
                     EmptyStateView(
                         icon = Icons.Outlined.Terminal,
-                        title = "暂无调试日志",
-                        description = "宿主启动或触发拉取后，相关运行日志会实时汇聚到这里。"
+                        title = "暂无日志输出",
+                        description = "宿主启动或触发操作后，日志将以标准 Logcat 格式连续输出在此处。"
                     )
                 }
                 filteredLogs.isEmpty() -> {
                     EmptyStateView(
                         icon = Icons.Outlined.SearchOff,
                         title = "没有匹配的日志",
-                        description = "请调整搜索关键词或日志级别筛选。",
+                        description = "当前级别为 ${if (minPriority == LogPriority.FATAL) "F" else "${minPriority.code}+"}，请降低级别或修改关键词。",
                         actionLabel = "重置筛选",
                         onAction = {
-                            onLevelChange("ALL")
+                            onLevelChange(LogPriority.VERBOSE.code)
                             onSearchQueryChange("")
                         }
                     )
                 }
                 else -> {
-                    val timeFormat = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()) }
-
                     ScrollbarLazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 20.dp)
+                        contentPadding = PaddingValues(vertical = 6.dp)
                     ) {
                         items(filteredLogs, key = { it.id }) { logEntry ->
-                            ConsoleLogRow(
+                            val timeStr = timeFormat.format(Date(logEntry.timestamp))
+                            LogcatLine(
                                 log = logEntry,
-                                timeStr = timeFormat.format(Date(logEntry.timestamp)),
+                                timeStr = timeStr,
+                                softWrap = softWrap,
+                                horizontalScrollState = horizontalScrollState,
                                 onCopy = {
                                     copyTextToClipboard(
                                         context = context,
-                                        label = "单条日志",
-                                        text = "[${logEntry.level}] [${logEntry.tag}] ${logEntry.message}"
+                                        label = "日志行",
+                                        text = formatLogcatTimeLine(logEntry, timeStr),
+                                        toastMessage = "已复制该行 Logcat"
                                     )
                                 }
-                            )
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = semantic.hairline
                             )
                         }
                     }
@@ -359,75 +412,75 @@ fun LogsScreen(
 }
 
 @Composable
-private fun ConsoleLogRow(
+private fun LogcatLine(
     log: LogEntry,
     timeStr: String,
+    softWrap: Boolean,
+    horizontalScrollState: ScrollState,
     onCopy: () -> Unit
 ) {
     val semantic = MaterialTheme.semanticColors
-    val upperLevel = log.level.uppercase(Locale.ROOT)
-    val (levelColor, levelBg) = when (upperLevel) {
-        "ERROR" -> semantic.error to semantic.errorContainer
-        "WARN" -> semantic.warning to semantic.warningContainer
-        "DEBUG" -> semantic.debug to semantic.debugContainer
-        else -> semantic.success to semantic.successContainer
-    }
-    val rowBg = if (upperLevel == "ERROR") {
-        semantic.errorContainer.copy(alpha = 0.35f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
+    val priority = LogPriority.from(log.level)
+
+    val (priorityColor, rowBg) = when (priority) {
+        LogPriority.VERBOSE -> MaterialTheme.colorScheme.onSurfaceVariant to MaterialTheme.colorScheme.surfaceContainerLowest
+        LogPriority.DEBUG -> semantic.debug to MaterialTheme.colorScheme.surfaceContainerLowest
+        LogPriority.INFO -> semantic.success to MaterialTheme.colorScheme.surfaceContainerLowest
+        LogPriority.WARN -> semantic.warning to MaterialTheme.colorScheme.surfaceContainerLowest
+        LogPriority.ERROR -> semantic.error to semantic.errorContainer.copy(alpha = 0.22f)
+        LogPriority.FATAL -> semantic.error to semantic.errorContainer.copy(alpha = 0.36f)
     }
 
-    Column(
+    val messageColor = when (priority) {
+        LogPriority.VERBOSE -> MaterialTheme.colorScheme.onSurfaceVariant
+        LogPriority.ERROR, LogPriority.FATAL -> semantic.error
+        LogPriority.WARN -> semantic.warning
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
+    val timeColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+
+    val lineText = remember(log.id, timeStr, priority, log.tag, log.message, priorityColor, messageColor, timeColor) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = timeColor)) {
+                append(timeStr)
+                append(' ')
+            }
+            withStyle(SpanStyle(color = priorityColor, fontWeight = FontWeight.Medium)) {
+                append(priority.code)
+                append('/')
+                append(log.tag)
+                append(": ")
+            }
+            withStyle(SpanStyle(color = messageColor)) {
+                append(log.message)
+            }
+        }
+    }
+
+    val scrollModifier = if (softWrap) {
+        Modifier
+    } else {
+        Modifier.horizontalScroll(horizontalScrollState)
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(rowBg)
             .clickable(onClick = onCopy)
-            .padding(horizontal = AppSpacing.ScreenHorizontal, vertical = 9.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = RoundedCornerShape(AppRadii.Badge),
-                color = levelBg
-            ) {
-                Text(
-                    text = upperLevel,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp
-                    ),
-                    color = levelColor
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
+        SelectionContainer {
             Text(
-                text = log.tag,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = timeStr,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = MonospaceFont,
-                    fontSize = 10.5.sp
+                text = lineText,
+                style = LogTextStyle.copy(
+                    fontSize = 11.sp,
+                    lineHeight = 15.5.sp
                 ).merge(TabularNumberStyle),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                softWrap = softWrap,
+                modifier = scrollModifier
+                    .padding(horizontal = 10.dp, vertical = 1.5.dp)
             )
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = log.message,
-            style = LogTextStyle,
-            color = MaterialTheme.colorScheme.onSurface
-        )
     }
 }
